@@ -36,7 +36,7 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
 
 export async function generateAssessmentApi(params: {
   draft: AssessmentDraft;
-  providerId: string;
+  providerId?: string;
   apiKey: string;
 }): Promise<{ assessment: TeacherAssessmentRecord; teacherToken: string }> {
   const res = await fetch('/api/assessments/generate', {

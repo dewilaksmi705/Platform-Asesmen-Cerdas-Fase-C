@@ -17,7 +17,7 @@ import type {
   TeacherSessionSummary,
   TpScoreSummary,
   TypeScoreSummary,
-} from '../src/types/assessment';
+} from '../src/types/assessment.ts';
 
 interface StoredAssessment extends TeacherAssessmentRecord {
   teacherToken: string;
