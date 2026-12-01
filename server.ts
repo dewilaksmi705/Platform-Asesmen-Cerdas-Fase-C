@@ -3,7 +3,7 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { generateQuestionsViaAi } from './server/aiQuestionGenerator';
+import { generateQuestionsViaAi, getSchoolGeminiKey } from './server/aiQuestionGenerator';
 import {
   autosaveStudentAnswers,
   createTeacherAssessment,
@@ -167,7 +167,7 @@ async function startServer() {
       // Hanya Google Gemini yang didukung; providerId dari klien diabaikan.
       const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
-      if (!apiKey || apiKey.length < 8) {
+      if ((!apiKey || apiKey.length < 8) && !getSchoolGeminiKey()) {
         res.status(400).json({
           error:
             'API Key Gemini pribadi guru (BYOK) wajib diisi sebelum membuat soal.',
@@ -194,6 +194,11 @@ async function startServer() {
           : 'Terjadi kendala saat membuat soal dengan AI.';
       res.status(502).json({ error: message });
     }
+  });
+
+  // 1b. Status AI: apakah server punya API Key sekolah (GEMINI_API_KEY)
+  app.get('/api/ai/status', (_req: Request, res: Response) => {
+    res.json({ kunciSekolahTersedia: Boolean(getSchoolGeminiKey()) });
   });
 
   // 2. Ambil asesmen lengkap untuk peninjauan guru (wajib Authorization: Bearer <teacherToken>)

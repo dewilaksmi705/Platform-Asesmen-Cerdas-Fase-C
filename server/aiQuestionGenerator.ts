@@ -105,15 +105,19 @@ ATURAN PEDAGOGIS WAJIB:
     )
     .join('\n');
 
-  const userPrompt = `Susun ${draft.jumlahSoal} butir soal asesmen sumatif dengan detail berikut:
+  const isPartial = slots.length < draft.jumlahSoal;
+  const rangeLabel = isPartial
+    ? `HANYA soal nomor ${slots[0].nomor} sampai ${slots[slots.length - 1].nomor} (bagian dari asesmen ${draft.jumlahSoal} soal)`
+    : `${slots.length} butir soal`;
+
+  const userPrompt = `Susun ${rangeLabel} asesmen sumatif. Jumlah soal yang harus dikeluarkan pada jawaban ini: TEPAT ${slots.length} butir. Detail asesmen:
 - Judul Asesmen: ${draft.judul || `Asesmen Sumatif ${draft.mataPelajaranNama}`}
 - Jenjang / Fase: SD Fase C
 - Kelas Peserta Asesmen: Kelas ${draft.kelas}
 - Mata Pelajaran: ${draft.mataPelajaranNama}
-- Komposisi Tipe Soal: PG = ${draft.distribusiTipeSoal.PG}, MCMA = ${draft.distribusiTipeSoal.MCMA}, KATEGORI = ${draft.distribusiTipeSoal.KATEGORI}
-- Komposisi Kognitif: C1=${draft.distribusiKognitif.C1}, C2=${draft.distribusiKognitif.C2}, C3=${draft.distribusiKognitif.C3}, C4=${draft.distribusiKognitif.C4}, C5=${draft.distribusiKognitif.C5}, C6=${draft.distribusiKognitif.C6}
+- Komposisi keseluruhan asesmen (sebagai konteks): PG = ${draft.distribusiTipeSoal.PG}, MCMA = ${draft.distribusiTipeSoal.MCMA}, KATEGORI = ${draft.distribusiTipeSoal.KATEGORI}; C1=${draft.distribusiKognitif.C1}, C2=${draft.distribusiKognitif.C2}, C3=${draft.distribusiKognitif.C3}, C4=${draft.distribusiKognitif.C4}, C5=${draft.distribusiKognitif.C5}, C6=${draft.distribusiKognitif.C6}
 
-KISI-KISI WAJIB PER NOMOR SOAL:
+KISI-KISI WAJIB PER NOMOR SOAL (buat persis sesuai daftar ini):
 ${blueprintLines}
 
 Format keluaran JSON:
@@ -481,20 +485,30 @@ function shortGeminiReason(err: unknown): string {
   return [status, code].filter(Boolean).join(' ') || msg.slice(0, 60);
 }
 
-async function generateWithGemini(
+/** Jawaban model kosong/rusak/tidak lengkap: cukup dicoba dengan model lain. */
+class GeminiOutputError extends Error {}
+
+async function generateWithGemini<T>(
   apiKey: string,
   systemInstruction: string,
-  userPrompt: string
-): Promise<{ text: string; model: string }> {
-  const candidates = (await discoverGeminiModels(apiKey)).slice(
+  userPrompt: string,
+  accept: (text: string) => T,
+  preferredModel?: string,
+  expectedCount = 1
+): Promise<{ result: T; model: string }> {
+  let candidates = (await discoverGeminiModels(apiKey)).slice(
     0,
     MAX_MODELS_TO_TRY
   );
+  // Model yang berhasil pada kelompok soal sebelumnya dicoba lebih dulu.
+  if (preferredModel) {
+    candidates = [preferredModel, ...candidates.filter((m) => m !== preferredModel)];
+  }
   const report: string[] = [];
 
   for (let i = 0; i < candidates.length; i += 1) {
     const model = candidates[i];
-    // Model pertama diberi satu kali kesempatan ulang bila sedang sibuk.
+    // Model pertama diberi satu kali kesempatan ulang.
     const attempts = i === 0 ? 2 : 1;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
@@ -502,40 +516,88 @@ async function generateWithGemini(
           model,
           apiKey,
           systemInstruction,
-          userPrompt
+          userPrompt,
+          expectedCount
         );
-        console.log(`[Gemini] Soal berhasil dibuat dengan model ${model}`);
-        return { text, model };
+        let result: T;
+        try {
+          result = accept(text);
+        } catch (validationErr) {
+          throw new GeminiOutputError(
+            `jawaban tidak lengkap (${errorText(validationErr).slice(0, 120)})`
+          );
+        }
+        console.log(`[Gemini] Berhasil dengan model ${model}`);
+        return { result, model };
       } catch (err) {
         console.warn(
           `[Gemini] Model ${model} gagal (percobaan ${attempt + 1}):`,
           errorText(err).slice(0, 200)
         );
         if (isInvalidKeyError(err)) throw friendlyInvalidKeyError();
-        if (!shouldTryNextModel(err)) throw err;
-        if (attempt + 1 < attempts && isBusyError(err)) {
-          await sleep(3000);
+        const outputProblem = err instanceof GeminiOutputError;
+        if (!outputProblem && !shouldTryNextModel(err)) throw err;
+        if (attempt + 1 < attempts && (outputProblem || isBusyError(err))) {
+          await sleep(outputProblem ? 500 : 3000);
           continue;
         }
-        report.push(`${model}: ${shortGeminiReason(err)}`);
+        report.push(
+          `${model}: ${outputProblem ? errorText(err) : shortGeminiReason(err)}`
+        );
+        if (!outputProblem) modelListCache.delete(hashKey(apiKey));
         break;
       }
     }
-    // Jika model gagal karena hilang dari daftar, segarkan daftar berikutnya.
-    modelListCache.delete(hashKey(apiKey));
   }
 
   throw new Error(
-    'Semua model Google Gemini yang tersedia sedang tidak bisa dipakai. Silakan coba lagi beberapa menit lagi atau kurangi jumlah soal. Rincian: ' +
+    'Google Gemini belum berhasil membuat soal. Silakan coba lagi beberapa menit lagi atau kurangi jumlah soal. Rincian: ' +
       report.join('; ')
   );
+}
+
+/** Model yang menolak pengaturan "thinking" — dicoba ulang tanpa pengaturan itu. */
+const modelsWithoutThinkingConfig = new Set<string>();
+
+/**
+ * Pengaturan "berpikir" dibuat ringan agar soal keluar jauh lebih cepat.
+ * Gemini 2.x memakai thinkingBudget, Gemini 3+ memakai thinkingLevel.
+ */
+function lightThinkingConfig(model: string): Record<string, unknown> | undefined {
+  if (modelsWithoutThinkingConfig.has(model)) return undefined;
+  const ver = parseGeminiVersion(model);
+  if (ver > 0 && ver < 3) return { thinkingBudget: /pro/i.test(model) ? 256 : 0 };
+  return { thinkingLevel: 'LOW' };
+}
+
+function isThinkingConfigError(err: unknown): boolean {
+  return errorStatus(err) === 400 && /thinking/i.test(errorText(err));
 }
 
 async function generateWithGeminiModel(
   model: string,
   apiKey: string,
   systemInstruction: string,
-  userPrompt: string
+  userPrompt: string,
+  expectedCount = 1
+): Promise<string> {
+  try {
+    return await callGeminiModel(model, apiKey, systemInstruction, userPrompt, expectedCount);
+  } catch (err) {
+    if (isThinkingConfigError(err) && !modelsWithoutThinkingConfig.has(model)) {
+      modelsWithoutThinkingConfig.add(model);
+      return callGeminiModel(model, apiKey, systemInstruction, userPrompt, expectedCount);
+    }
+    throw err;
+  }
+}
+
+async function callGeminiModel(
+  model: string,
+  apiKey: string,
+  systemInstruction: string,
+  userPrompt: string,
+  expectedCount: number
 ): Promise<string> {
   const ai = createGeminiClient(apiKey);
 
@@ -544,12 +606,16 @@ async function generateWithGeminiModel(
     contents: userPrompt,
     config: {
       systemInstruction,
+      temperature: 0.7,
+      ...(lightThinkingConfig(model) ? { thinkingConfig: lightThinkingConfig(model) as never } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
           questions: {
             type: Type.ARRAY,
+            minItems: String(expectedCount),
+            maxItems: String(expectedCount),
             items: {
               type: Type.OBJECT,
               properties: {
@@ -603,12 +669,94 @@ async function generateWithGeminiModel(
   });
 
   const text = response.text;
-  if (!text) {
-    throw new Error('Google Gemini tidak mengembalikan teks soal.');
+  if (!text || !text.trim()) {
+    const finish = response.candidates?.[0]?.finishReason;
+    const blocked = response.promptFeedback?.blockReason;
+    throw new GeminiOutputError(
+      `jawaban kosong${finish ? ` (${finish})` : ''}${blocked ? ` (diblokir: ${blocked})` : ''}`
+    );
   }
   return text;
 }
 
+
+/** Jumlah soal per permintaan ke Gemini: kecil agar cepat dan tidak terpotong. */
+const QUESTIONS_PER_BATCH = 5;
+/** Jumlah permintaan yang berjalan bersamaan (aman untuk kuota gratis). */
+const PARALLEL_BATCHES = 3;
+/** Berapa kali soal yang belum lengkap diminta ulang dalam satu kelompok. */
+const MAX_ROUNDS_PER_BATCH = 3;
+
+/** Ambil soal yang valid saja; soal yang rusak/hilang akan diminta ulang. */
+function collectValidQuestions(
+  rawQuestions: RawAiQuestion[],
+  slots: QuestionBlueprintSlot[]
+): Map<number, TeacherQuestion> {
+  const valid = new Map<number, TeacherQuestion>();
+  const usedRaw = new Set<RawAiQuestion>();
+  slots.forEach((slot, index) => {
+    const raw =
+      rawQuestions.find((q) => Number(q.nomor) === slot.nomor && !usedRaw.has(q)) ??
+      (rawQuestions[index] && !usedRaw.has(rawQuestions[index]) ? rawQuestions[index] : undefined);
+    if (!raw) return;
+    try {
+      const [q] = normalizeAndValidateQuestions([{ ...raw, nomor: slot.nomor }], [slot]);
+      valid.set(slot.nomor, q);
+      usedRaw.add(raw);
+    } catch {
+      /* soal ini diminta ulang pada putaran berikutnya */
+    }
+  });
+  return valid;
+}
+
+async function generateBatch(
+  apiKey: string,
+  draft: AssessmentDraft,
+  batch: QuestionBlueprintSlot[],
+  preferredModel: string | undefined
+): Promise<{ questions: TeacherQuestion[]; model: string }> {
+  const done = new Map<number, TeacherQuestion>();
+  let model = preferredModel;
+  let lastError = '';
+  for (let round = 0; round < MAX_ROUNDS_PER_BATCH && done.size < batch.length; round += 1) {
+    const remaining = batch.filter((s) => !done.has(s.nomor));
+    const { systemInstruction, userPrompt } = buildPrompt(draft, remaining);
+    try {
+      const { result, model: used } = await generateWithGemini(
+        apiKey,
+        systemInstruction,
+        userPrompt,
+        (text) => {
+          const got = collectValidQuestions(extractJsonObject(text).questions ?? [], remaining);
+          if (!got.size) throw new Error('tidak ada soal yang lengkap');
+          return got;
+        },
+        model,
+        remaining.length
+      );
+      model = used;
+      for (const [nomor, q] of result) done.set(nomor, q);
+    } catch (err) {
+      lastError = errorText(err);
+      if (/API Key Gemini tidak valid/i.test(lastError)) throw err;
+    }
+  }
+  if (done.size < batch.length) {
+    const missing = batch.filter((s) => !done.has(s.nomor)).map((s) => s.nomor);
+    throw new Error(
+      `Soal nomor ${missing.join(', ')} belum berhasil dibuat.${lastError ? ` Rincian: ${lastError}` : ''}`
+    );
+  }
+  return { questions: batch.map((s) => done.get(s.nomor)!), model: model ?? 'gemini' };
+}
+
+/** API Key sekolah (opsional) dari environment server, dipakai bila guru tidak mengisi key. */
+export function getSchoolGeminiKey(): string {
+  const key = (process.env.GEMINI_API_KEY ?? '').trim();
+  if (!key || key.length < 8 || /^MY_GEMINI_API_KEY$/i.test(key)) return '';
+  return key;
+}
 
 export async function generateQuestionsViaAi(params: {
   draft: AssessmentDraft;
@@ -616,25 +764,52 @@ export async function generateQuestionsViaAi(params: {
   apiKey: string;
 }): Promise<{ questions: TeacherQuestion[]; providerName: string }> {
   const slots = buildBlueprintSlots(params.draft);
-  const { systemInstruction, userPrompt } = buildPrompt(params.draft, slots);
 
-  const trimmedKey = params.apiKey.trim();
+  const trimmedKey = params.apiKey.trim() || getSchoolGeminiKey();
   if (!trimmedKey || trimmedKey.length < 8) {
-    throw new Error('API Key Gemini pribadi guru (BYOK) wajib diisi dengan benar.');
+    throw new Error('API Key Gemini wajib diisi (atau minta admin mengisi API Key sekolah di server).');
   }
 
-  // Aplikasi hanya mendukung Google Gemini (memiliki kuota gratis).
-  const gemini = await generateWithGemini(
-    trimmedKey,
-    systemInstruction,
-    userPrompt
+  // Ambil daftar model sekali di awal agar kelompok paralel memakai daftar yang sama.
+  await discoverGeminiModels(trimmedKey);
+
+  const batches: QuestionBlueprintSlot[][] = [];
+  for (let start = 0; start < slots.length; start += QUESTIONS_PER_BATCH) {
+    batches.push(slots.slice(start, start + QUESTIONS_PER_BATCH));
+  }
+
+  const results: TeacherQuestion[][] = new Array(batches.length);
+  const modelsUsed = new Set<string>();
+  let preferredModel: string | undefined;
+  let next = 0;
+  let firstError: Error | null = null;
+
+  const worker = async () => {
+    while (next < batches.length && !firstError) {
+      const idx = next;
+      next += 1;
+      try {
+        const { questions, model } = await generateBatch(trimmedKey, params.draft, batches[idx], preferredModel);
+        results[idx] = questions;
+        modelsUsed.add(model);
+        preferredModel = model;
+      } catch (err) {
+        firstError = err instanceof Error ? err : new Error(errorText(err));
+      }
+    }
+  };
+
+  const started = Date.now();
+  await Promise.all(
+    Array.from({ length: Math.min(PARALLEL_BATCHES, batches.length) }, () => worker())
+  );
+  if (firstError) throw firstError;
+  console.log(
+    `[Gemini] ${slots.length} soal selesai dalam ${Math.round((Date.now() - started) / 1000)} detik (${batches.length} kelompok).`
   );
 
-  const parsed = extractJsonObject(gemini.text);
-  const questions = normalizeAndValidateQuestions(
-    parsed.questions ?? [],
-    slots
-  );
-
-  return { questions, providerName: `Google Gemini (${gemini.model})` };
+  return {
+    questions: results.flat(),
+    providerName: `Google Gemini (${Array.from(modelsUsed).join(', ')})`,
+  };
 }
