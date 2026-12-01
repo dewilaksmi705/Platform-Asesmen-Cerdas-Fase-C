@@ -175,6 +175,14 @@ async function startServer() {
         return;
       }
 
+      // API Key sekolah hanya boleh dipakai guru yang memegang kode akses guru.
+      if ((!apiKey || apiKey.length < 8) && teacherAccessStatus(req) === 'denied') {
+        res.status(401).json({
+          error: 'Kode akses guru salah atau belum diisi. Kode ini diperlukan untuk memakai API Key sekolah.',
+        });
+        return;
+      }
+
       const { questions, providerName } = await generateQuestionsViaAi({
         draft: validDraft,
         apiKey,
@@ -198,7 +206,10 @@ async function startServer() {
 
   // 1b. Status AI: apakah server punya API Key sekolah (GEMINI_API_KEY)
   app.get('/api/ai/status', (_req: Request, res: Response) => {
-    res.json({ kunciSekolahTersedia: Boolean(getSchoolGeminiKey()) });
+    res.json({
+      kunciSekolahTersedia: Boolean(getSchoolGeminiKey()),
+      wajibKodeAksesGuru: Boolean((process.env.KODE_AKSES_GURU ?? '').trim()),
+    });
   });
 
   // 2. Ambil asesmen lengkap untuk peninjauan guru (wajib Authorization: Bearer <teacherToken>)

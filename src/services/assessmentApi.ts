@@ -1,3 +1,4 @@
+import { getKodeAksesGuru } from './bankApi';
 import type {
   ActiveStudentSession,
   AssessmentDraft,
@@ -39,9 +40,12 @@ export async function generateAssessmentApi(params: {
   providerId?: string;
   apiKey: string;
 }): Promise<{ assessment: TeacherAssessmentRecord; teacherToken: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const kodeGuru = getKodeAksesGuru();
+  if (kodeGuru) headers['X-Kode-Guru'] = kodeGuru;
   const res = await fetch('/api/assessments/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(params),
   });
   return parseJsonResponse<{

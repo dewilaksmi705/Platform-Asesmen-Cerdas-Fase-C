@@ -23,6 +23,7 @@ import {
   QUESTION_TYPES,
 } from '../data/mockFaseCData';
 import { generateAssessmentApi } from '../services/assessmentApi';
+import { getKodeAksesGuru, setKodeAksesGuru } from '../services/bankApi';
 import {
   AssessmentDraft,
   TeacherAssessmentRecord,
@@ -71,12 +72,18 @@ export function KonfigurasiAiPage({
   // API Key hanya disimpan sementara di state sesi aktif, tidak pernah disimpan permanen
   const [apiKey, setApiKey] = useState<string>('');
   const [schoolKeyAvailable, setSchoolKeyAvailable] = useState(false);
+  const [needAccessCode, setNeedAccessCode] = useState(false);
+  const [accessCode, setAccessCode] = useState(getKodeAksesGuru());
+  const [showOwnKey, setShowOwnKey] = useState(false);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     fetch('/api/ai/status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { kunciSekolahTersedia?: boolean } | null) => setSchoolKeyAvailable(Boolean(d?.kunciSekolahTersedia)))
+      .then((d: { kunciSekolahTersedia?: boolean; wajibKodeAksesGuru?: boolean } | null) => {
+        setSchoolKeyAvailable(Boolean(d?.kunciSekolahTersedia));
+        setNeedAccessCode(Boolean(d?.wajibKodeAksesGuru));
+      })
       .catch(() => setSchoolKeyAvailable(false));
   }, []);
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
@@ -151,14 +158,19 @@ export function KonfigurasiAiPage({
   }
 
   const trimmedKey = apiKey.trim();
-  const keyReady = trimmedKey.length >= 8 || schoolKeyAvailable;
+  const usingSchoolKey = schoolKeyAvailable && trimmedKey.length < 8;
+  const keyReady =
+    trimmedKey.length >= 8 ||
+    (schoolKeyAvailable && (!needAccessCode || accessCode.trim().length > 0));
   const canConfirmGeneration = keyReady && teacherConfirmed && !isGenerating;
 
   const handleSubmitConfiguration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!keyReady) {
       setFormError(
-        'Mohon masukkan API Key pribadi guru terlebih dahulu sebelum melanjutkan.'
+        schoolKeyAvailable
+          ? 'Mohon isi kode akses guru sekolah terlebih dahulu.'
+          : 'Mohon masukkan API Key pribadi guru terlebih dahulu sebelum melanjutkan.'
       );
       return;
     }
@@ -169,6 +181,7 @@ export function KonfigurasiAiPage({
       return;
     }
 
+    if (usingSchoolKey) setKodeAksesGuru(accessCode);
     setFormError(null);
     setIsGenerating(true);
     setElapsed(0);
@@ -387,8 +400,43 @@ export function KonfigurasiAiPage({
             </div>
           </div>
 
+          {schoolKeyAvailable && (
+            <div className="space-y-3 pt-2">
+              <div className="bg-teal-50 border border-teal-200 rounded-xl p-4 text-sm text-navy-900">
+                <p className="font-bold text-toska-600">API Key sekolah sudah tersedia</p>
+                <p className="text-slate-700 mt-1">
+                  Anda tidak perlu memasukkan API Key. Soal dibuat memakai API Key yang dipasang
+                  admin sekolah di server.
+                </p>
+              </div>
+              {needAccessCode && (
+                <label className="block space-y-1">
+                  <span className="text-sm font-semibold text-navy-900">Kode akses guru sekolah</span>
+                  <input
+                    type="password"
+                    value={accessCode}
+                    disabled={isGenerating}
+                    onChange={(e) => {
+                      setAccessCode(e.target.value);
+                      setFormError(null);
+                    }}
+                    autoComplete="off"
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowOwnKey((v) => !v)}
+                className="text-xs font-semibold text-cerulean-600 hover:text-navy-900"
+              >
+                {showOwnKey ? 'Sembunyikan API Key pribadi' : 'Atau pakai API Key pribadi (opsional)'}
+              </button>
+            </div>
+          )}
+
           {/* 2. Input API Key Pribadi Guru (BYOK) */}
-          <div className="space-y-4 pt-2">
+          <div className={schoolKeyAvailable && !showOwnKey ? 'hidden' : 'space-y-4 pt-2'}>
             <div className="flex items-start gap-3 pb-4 border-b border-slate-200">
               <div className="w-10 h-10 rounded-xl bg-teal-50 text-toska-600 flex items-center justify-center shrink-0">
                 <KeyRound className="w-5 h-5" />
