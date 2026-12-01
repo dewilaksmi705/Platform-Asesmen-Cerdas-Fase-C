@@ -30,6 +30,7 @@ import {
   StudentAnswerPayload,
   StudentAnswersMap,
 } from '../types/assessment';
+import { StimulusMedia } from '../components/StimulusMedia';
 
 interface PengerjaanMuridPageProps {
   prefilledCode?: string | null;
@@ -566,11 +567,12 @@ export function PengerjaanMuridPage({
                   </div>
                 </div>
 
-                {item.stimulus && (
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 text-sm text-slate-800 leading-relaxed">
-                    {item.stimulus}
-                  </div>
-                )}
+                <StimulusMedia
+                  compact
+                  stimulus={item.stimulus}
+                  tabel={item.stimulusTabel}
+                  gambar={item.stimulusGambar}
+                />
 
                 <p className="text-sm font-semibold text-navy-900 leading-relaxed">
                   {item.pertanyaan}
@@ -794,11 +796,11 @@ export function PengerjaanMuridPage({
               </div>
 
               {/* Stimulus Bacaan */}
-              {activeQuestion.stimulus && (
-                <div className="bg-slate-50 border border-slate-200/90 rounded-xl p-4 sm:p-5 text-sm sm:text-[15px] text-slate-800 leading-relaxed">
-                  {activeQuestion.stimulus}
-                </div>
-              )}
+              <StimulusMedia
+                stimulus={activeQuestion.stimulus}
+                tabel={activeQuestion.stimulusTabel}
+                gambar={activeQuestion.stimulusGambar}
+              />
 
               {/* Pertanyaan */}
               <div className="space-y-1.5">

@@ -32,6 +32,7 @@ import {
   TeacherQuestion,
   TeacherSessionSummary,
 } from '../types/assessment';
+import { StimulusMedia } from '../components/StimulusMedia';
 
 interface PeninjauanSoalPageProps {
   assessment: TeacherAssessmentRecord | null;
@@ -903,11 +904,12 @@ export function PeninjauanSoalPage({
                     {q.indikatorSoal}
                   </p>
 
-                  {q.stimulus && (
-                    <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-sm text-slate-800 leading-relaxed">
-                      {q.stimulus}
-                    </div>
-                  )}
+                  <StimulusMedia
+                    compact
+                    stimulus={q.stimulus}
+                    tabel={q.stimulusTabel}
+                    gambar={q.stimulusGambar}
+                  />
 
                   <p className="text-sm sm:text-[15px] font-semibold text-navy-900 leading-relaxed">
                     {q.pertanyaan}
