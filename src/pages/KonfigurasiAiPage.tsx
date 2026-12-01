@@ -70,6 +70,15 @@ export function KonfigurasiAiPage({
   );
   // API Key hanya disimpan sementara di state sesi aktif, tidak pernah disimpan permanen
   const [apiKey, setApiKey] = useState<string>('');
+  const [schoolKeyAvailable, setSchoolKeyAvailable] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    fetch('/api/ai/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { kunciSekolahTersedia?: boolean } | null) => setSchoolKeyAvailable(Boolean(d?.kunciSekolahTersedia)))
+      .catch(() => setSchoolKeyAvailable(false));
+  }, []);
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [teacherConfirmed, setTeacherConfirmed] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -142,12 +151,12 @@ export function KonfigurasiAiPage({
   }
 
   const trimmedKey = apiKey.trim();
-  const canConfirmGeneration =
-    trimmedKey.length >= 8 && teacherConfirmed && !isGenerating;
+  const keyReady = trimmedKey.length >= 8 || schoolKeyAvailable;
+  const canConfirmGeneration = keyReady && teacherConfirmed && !isGenerating;
 
   const handleSubmitConfiguration = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (trimmedKey.length < 8) {
+    if (!keyReady) {
       setFormError(
         'Mohon masukkan API Key pribadi guru terlebih dahulu sebelum melanjutkan.'
       );
@@ -162,6 +171,8 @@ export function KonfigurasiAiPage({
 
     setFormError(null);
     setIsGenerating(true);
+    setElapsed(0);
+    const timer = window.setInterval(() => setElapsed((e) => e + 1), 1000);
 
     try {
       const response = await generateAssessmentApi({
@@ -179,6 +190,7 @@ export function KonfigurasiAiPage({
           : 'Gagal menghasilkan soal dari penyedia AI. Periksa API Key dan koneksi Anda.'
       );
     } finally {
+      window.clearInterval(timer);
       setIsGenerating(false);
     }
   };
@@ -428,7 +440,11 @@ export function KonfigurasiAiPage({
                   }}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={`Masukkan API Key ${selectedProvider.nama} Anda...`}
+                  placeholder={
+                    schoolKeyAvailable
+                      ? 'Boleh dikosongkan: memakai API Key sekolah'
+                      : `Masukkan API Key ${selectedProvider.nama} Anda...`
+                  }
                   className="w-full pl-4 pr-12 py-2.5 min-h-[46px] rounded-xl border border-slate-300 bg-white font-mono text-sm text-navy-900 placeholder:font-sans placeholder:text-slate-400 focus:border-cerulean-600 disabled:bg-slate-50 transition-colors"
                 />
                 <button
@@ -517,9 +533,11 @@ export function KonfigurasiAiPage({
                 <p className="text-slate-700 leading-relaxed">
                   AI sedang memetakan setiap soal ke Tujuan Pembelajaran,
                   indikator, dan level kognitif C1–C6 untuk{' '}
-                  <strong>{draft.mataPelajaranNama}</strong>. Mohon tunggu
-                  sejenak tanpa menutup halaman ini.
+                  <strong>{draft.mataPelajaranNama}</strong>. Soal dibuat per
+                  kelompok 5 butir secara bersamaan; perkiraan 30–90 detik.
+                  Mohon jangan menutup halaman ini.
                 </p>
+                <p className="font-mono text-cerulean-600">Berjalan {elapsed} detik…</p>
               </div>
             </div>
           )}
