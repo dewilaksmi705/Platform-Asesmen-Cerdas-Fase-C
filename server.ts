@@ -16,7 +16,18 @@ import {
   startStudentSession,
   updateTeacherAssessmentSettings,
   updateTeacherQuestion,
+  createPublishedBankAssessment,
+  openAssessmentWithTeacherKey,
+  getStoredSessionsForAssessment,
 } from './server/assessmentStore';
+import {
+  buildBankAssessment,
+  getBankCatalog,
+  getBankPreview,
+  type BankAssessmentRequest,
+} from './server/bankSoal';
+import { buildAssessmentReport } from './server/reportBuilder';
+import { initPersistence, isPersistenceEnabled } from './server/persistence';
 import type {
   AssessmentDraft,
   KelasFaseC,
@@ -25,6 +36,18 @@ import type {
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+/**
+ * Kode akses guru sekolah (opsional, env KODE_AKSES_GURU).
+ * Bila diisi, pratinjau kunci jawaban & pembuatan asesmen bank soal wajib menyertakan
+ * header X-Kode-Guru yang sama. Bila kosong, pratinjau tetap tampil TANPA kunci jawaban.
+ */
+function teacherAccessStatus(req: Request): 'open' | 'ok' | 'denied' {
+  const expected = (process.env.KODE_AKSES_GURU ?? '').trim();
+  if (!expected) return 'open';
+  const given = String(req.header('x-kode-guru') ?? '').trim();
+  return given && given === expected ? 'ok' : 'denied';
+}
 
 function extractBearerToken(req: Request): string {
   const auth = req.header('authorization') ?? '';
@@ -108,6 +131,12 @@ function validateAssessmentDraft(raw: unknown): AssessmentDraft | null {
 }
 
 async function startServer() {
+  try {
+    await initPersistence();
+  } catch (err) {
+    console.error('[persist] inisialisasi Supabase gagal, lanjut dengan memori saja:', err);
+  }
+
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -344,6 +373,94 @@ async function startServer() {
       res.json({ result: graded.result });
     }
   );
+
+  // ================= BANK SOAL (kerangka TKA) =================
+  // 10. Katalog bank soal per mapel/TP (tanpa isi soal)
+  app.get('/api/bank/katalog', (_req: Request, res: Response) => {
+    res.json({
+      ...getBankCatalog(),
+      penyimpananPermanen: isPersistenceEnabled(),
+      wajibKodeAksesGuru: Boolean((process.env.KODE_AKSES_GURU ?? '').trim()),
+    });
+  });
+
+  // 11. Pratinjau soal bank untuk guru (lengkap dengan kunci). Hanya untuk tampilan guru.
+  app.get('/api/bank/preview', (req: Request, res: Response) => {
+    const mapel = String(req.query.mapel ?? '');
+    const tp = req.query.tp ? String(req.query.tp) : null;
+    const access = teacherAccessStatus(req);
+    if (access === 'denied') {
+      res.status(401).json({ error: 'Kode akses guru salah atau belum diisi.' });
+      return;
+    }
+    const questions = getBankPreview(mapel, tp);
+    if (!questions.length) {
+      res.status(404).json({ error: 'Soal tidak ditemukan.' });
+      return;
+    }
+    if (access === 'open') {
+      // Tanpa KODE_AKSES_GURU di server, kunci & pembahasan tidak dikirim.
+      res.json({
+        kunciDisembunyikan: true,
+        questions: questions.map(({ kunciPg, kunciMcma, kunciKategori, pembahasan, ...rest }) => ({ ...rest, pembahasan: '' })),
+      });
+      return;
+    }
+    res.json({ kunciDisembunyikan: false, questions });
+  });
+
+  // 12. Guru membuat asesmen dari bank soal (langsung terbit + kode guru)
+  app.post('/api/bank/assessments', (req: Request, res: Response) => {
+    if (teacherAccessStatus(req) === 'denied') {
+      res.status(401).json({ error: 'Kode akses guru salah atau belum diisi.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Partial<BankAssessmentRequest>;
+    const built = buildBankAssessment({
+      mapelId: String(body.mapelId ?? ''),
+      mode: body.mode === 'ASAS' ? 'ASAS' : 'TP',
+      tpCodes: Array.isArray(body.tpCodes) ? body.tpCodes.map(String) : [],
+      judul: typeof body.judul === 'string' ? body.judul : undefined,
+      durasiMenit: typeof body.durasiMenit === 'number' ? body.durasiMenit : undefined,
+      acakSoal: typeof body.acakSoal === 'boolean' ? body.acakSoal : true,
+      namaGuru: typeof body.namaGuru === 'string' ? body.namaGuru : undefined,
+      namaSekolah: typeof body.namaSekolah === 'string' ? body.namaSekolah : undefined,
+      rombel: typeof body.rombel === 'string' ? body.rombel : undefined,
+    });
+    if ('error' in built) {
+      res.status(400).json({ error: built.error });
+      return;
+    }
+    res.status(201).json(createPublishedBankAssessment(built.draft, built.questions));
+  });
+
+  // 13. Guru membuka kembali asesmen dengan kode asesmen + kode guru
+  app.post('/api/teacher/open', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { code?: unknown; teacherKey?: unknown };
+    const opened = openAssessmentWithTeacherKey(String(body.code ?? ''), String(body.teacherKey ?? ''));
+    if (!opened) {
+      res.status(401).json({ error: 'Kode asesmen atau kode guru tidak cocok.' });
+      return;
+    }
+    res.json(opened);
+  });
+
+  // 14. Laporan analisis ulangan + daftar nilai (wajib Bearer teacherToken)
+  app.get('/api/assessments/:id/report', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const assessment = getAuthorizedTeacherAssessment(String(req.params.id), token);
+    if (!assessment) {
+      res.status(401).json({ error: 'Akses laporan guru tidak valid.' });
+      return;
+    }
+    const kktp = Number(req.query.kktp ?? 75);
+    const report = buildAssessmentReport(
+      assessment,
+      getStoredSessionsForAssessment(assessment.id),
+      Number.isFinite(kktp) ? kktp : 75
+    );
+    res.json({ report });
+  });
 
   if (!IS_PROD) {
     const vite = await createViteServer({

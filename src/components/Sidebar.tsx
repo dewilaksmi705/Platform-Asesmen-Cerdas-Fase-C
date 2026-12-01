@@ -1,4 +1,6 @@
 import {
+  BarChart3,
+  Library,
   BookOpen,
   BookOpenCheck,
   FilePlus2,
@@ -26,7 +28,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'buat-asesmen', label: 'Buat Asesmen', icon: FilePlus2 },
+  { id: 'bank-soal', label: 'Bank Soal (TKA)', icon: Library },
+  { id: 'hasil-analisis', label: 'Hasil & Analisis', icon: BarChart3 },
+  { id: 'buat-asesmen', label: 'Buat Asesmen (AI)', icon: FilePlus2 },
   { id: 'pengerjaan-murid', label: 'Pengerjaan Murid', icon: BookOpenCheck },
   { id: 'katalog-tp', label: 'Katalog Tujuan Pembelajaran', icon: BookOpen },
   { id: 'panduan', label: 'Panduan Penggunaan', icon: HelpCircle },
@@ -119,7 +123,7 @@ export function Sidebar({
   return (
     <>
       {/* Sidebar tetap untuk desktop */}
-      <aside className="hidden lg:block lg:w-[272px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-navy-950/20">
+      <aside className="print:hidden hidden lg:block lg:w-[272px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-navy-950/20">
         {sidebarContent}
       </aside>
 

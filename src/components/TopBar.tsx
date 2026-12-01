@@ -16,6 +16,8 @@ const PAGE_BREADCRUMBS: Record<PageId, string> = {
   'katalog-tp': 'Katalog Tujuan Pembelajaran',
   panduan: 'Panduan Penggunaan',
   pengaturan: 'Pengaturan',
+  'bank-soal': 'Bank Soal Kerangka TKA',
+  'hasil-analisis': 'Hasil & Analisis Ulangan',
 };
 
 export function TopBar({
@@ -24,7 +26,7 @@ export function TopBar({
   onOpenMobileMenu,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+    <header className="print:hidden sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"

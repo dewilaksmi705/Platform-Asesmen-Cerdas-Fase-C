@@ -18,6 +18,9 @@ import { PanduanPage } from './pages/PanduanPage';
 import { PengaturanPage } from './pages/PengaturanPage';
 import { PengerjaanMuridPage } from './pages/PengerjaanMuridPage';
 import { PeninjauanSoalPage } from './pages/PeninjauanSoalPage';
+import { BankSoalPage } from './pages/BankSoalPage';
+import { HasilAnalisisPage } from './pages/HasilAnalisisPage';
+import type { VaultEntry } from './services/bankApi';
 import {
   AssessmentDraft,
   CatalogLearningObjective,
@@ -43,6 +46,8 @@ export default function App() {
   const [prefilledStudentCode, setPrefilledStudentCode] = useState<
     string | null
   >(null);
+
+  const [reportEntry, setReportEntry] = useState<VaultEntry | null>(null);
 
   const transitionTimerRef = useRef<number | null>(null);
 
@@ -112,6 +117,13 @@ export default function App() {
     setActivePage('pengerjaan-murid');
   }, []);
 
+  const handleOpenReport = useCallback((entry: VaultEntry) => {
+    setReportEntry(entry);
+    setActivePage('hasil-analisis');
+  }, []);
+
+  const handleClearReportEntry = useCallback(() => setReportEntry(null), []);
+
   const handleNavigateGuideSection = useCallback((sectionId: string) => {
     setGuideTargetSection(sectionId);
     setActivePage('panduan');
@@ -133,7 +145,7 @@ export default function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
+        <main className="flex-1 px-4 sm:px-6 lg:px-10 py-6 sm:py-8 print:p-0">
           <div className="max-w-[1160px] mx-auto">
             {isTransitioningToAi ? (
               <div
@@ -215,12 +227,26 @@ export default function App() {
                 )}
 
                 {activePage === 'pengaturan' && <PengaturanPage />}
+
+                {activePage === 'bank-soal' && (
+                  <BankSoalPage
+                    onOpenStudentMode={handleOpenStudentModeWithCode}
+                    onOpenReport={handleOpenReport}
+                  />
+                )}
+
+                {activePage === 'hasil-analisis' && (
+                  <HasilAnalisisPage
+                    initialEntry={reportEntry}
+                    onClearInitial={handleClearReportEntry}
+                  />
+                )}
               </>
             )}
           </div>
         </main>
 
-        <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 lg:px-10 py-4 mt-auto">
+        <footer className="print:hidden border-t border-slate-200 bg-white px-4 sm:px-6 lg:px-10 py-4 mt-auto">
           <div className="max-w-[1160px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
             <p className="font-medium text-navy-900">
               ASESMEN CERDAS · Platform Asesmen Sumatif SD Fase C (Kelas 5 &amp;

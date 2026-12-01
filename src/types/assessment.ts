@@ -6,7 +6,9 @@ export type PageId =
   | 'pengerjaan-murid'
   | 'katalog-tp'
   | 'panduan'
-  | 'pengaturan';
+  | 'pengaturan'
+  | 'bank-soal'
+  | 'hasil-analisis';
 
 /**
  * Ruang lingkup produk terkunci khusus SD Fase C (Kelas 5 dan Kelas 6).
@@ -29,6 +31,29 @@ export type QuestionTypeDistribution = Record<QuestionType, number>;
 
 export type OptionLabel = 'A' | 'B' | 'C' | 'D';
 export type StatementId = 'P1' | 'P2' | 'P3';
+
+/** Level kognitif kerangka TKA (Pemahaman, Aplikasi, Penalaran). */
+export type LevelTka = 'Pemahaman' | 'Aplikasi' | 'Penalaran';
+
+/** Stimulus tabel (header + baris) untuk soal bank. */
+export interface StimulusTabel {
+  judul?: string;
+  header: string[];
+  rows: string[][];
+}
+
+/** Stimulus gambar SVG yang dibuat dari bank soal (bukan unggahan pengguna). */
+export interface StimulusGambar {
+  svg: string;
+  alt: string;
+}
+
+/** Media stimulus tambahan yang boleh menyertai sebuah soal. */
+export interface StimulusMediaFields {
+  levelTka?: LevelTka;
+  stimulusTabel?: StimulusTabel;
+  stimulusGambar?: StimulusGambar;
+}
 
 export interface QuestionOption {
   label: OptionLabel;
@@ -89,12 +114,20 @@ export interface AssessmentDraft {
   distribusiKognitif: CognitiveDistribution;
   durasiMenit: number;
   acakSoal: boolean;
+  /** Sumber soal: dibuat AI (BYOK) atau diambil dari bank soal bawaan. */
+  sumber?: 'ai' | 'bank';
+  /** Jenis asesmen bank soal: sumatif per TP atau ASAS. */
+  jenisAsesmen?: 'SUMATIF_TP' | 'ASAS';
+  /** Nama guru/kelas (opsional) untuk kop daftar nilai. */
+  namaGuru?: string;
+  namaSekolah?: string;
+  rombel?: string;
 }
 
 /**
  * Soal lengkap milik guru (disimpan aman di server bersama kunci jawaban).
  */
-export interface TeacherQuestion {
+export interface TeacherQuestion extends StimulusMediaFields {
   id: string;
   nomor: number;
   type: QuestionType;
@@ -119,7 +152,7 @@ export interface TeacherQuestion {
  * Soal publik yang dikirim ke browser murid sebelum selesai.
  * TIDAK PERNAH memuat kunci jawaban maupun pembahasan.
  */
-export interface PublicStudentQuestion {
+export interface PublicStudentQuestion extends StimulusMediaFields {
   id: string;
   nomorUrut: number;
   type: QuestionType;
@@ -181,7 +214,7 @@ export interface GradedStatementDetail {
   benar: boolean;
 }
 
-export interface GradedQuestionResult {
+export interface GradedQuestionResult extends StimulusMediaFields {
   questionId: string;
   nomorUrut: number;
   type: QuestionType;
@@ -273,4 +306,119 @@ export interface AiProviderOption {
   penyedia: string;
   modelRencana: string;
   deskripsi: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bank soal & laporan analisis                                         */
+/* ------------------------------------------------------------------ */
+
+export interface BankTpSummary {
+  tpCode: string;
+  tpText: string;
+  tpElement: string;
+  bab: string;
+  jumlah: Record<QuestionType, number>;
+  jumlahLevel: Record<LevelTka, number>;
+}
+
+export interface BankSubjectSummary {
+  id: string;
+  nama: string;
+  kelas: KelasFaseC;
+  tersedia: boolean;
+  tps: BankTpSummary[];
+  asas: { jumlahSoal: number; jumlah: Record<QuestionType, number> } | null;
+}
+
+export interface BankCatalogResponse {
+  mapel: BankSubjectSummary[];
+}
+
+export interface BankAssessmentCreated {
+  assessment: TeacherAssessmentRecord;
+  teacherToken: string;
+  teacherKey: string;
+}
+
+export interface ItemAnalysis {
+  questionId: string;
+  nomor: number;
+  tpCode: string;
+  type: QuestionType;
+  levelTka?: LevelTka;
+  cognitiveLevel: CognitiveLevel;
+  indikatorSoal: string;
+  pertanyaan: string;
+  kunci: string;
+  jumlahMenjawab: number;
+  persenBenar: number;
+  kategoriKesukaran: 'Mudah' | 'Sedang' | 'Sukar';
+  dayaBeda: number | null;
+  kategoriDayaBeda: 'Baik' | 'Cukup' | 'Perlu Revisi' | '-';
+  distribusiOpsi?: Record<string, number>;
+  pengecohDominan?: string | null;
+}
+
+export interface TpAnalysis {
+  tpCode: string;
+  tpText: string;
+  bab: string;
+  jumlahSoal: number;
+  rataPersen: number;
+  jumlahTuntas: number;
+  jumlahBelum: number;
+  muridBelum: string[];
+  status: 'Tuntas Klasikal' | 'Remedial Kelompok' | 'Pembelajaran Ulang';
+  rekomendasi: string;
+}
+
+export interface StudentReportRow {
+  sessionId: string;
+  nama: string;
+  absen: string;
+  kelas: KelasFaseC;
+  status: 'selesai' | 'mengerjakan';
+  nilai: number | null;
+  totalSkor: number | null;
+  skorMaksimal: number | null;
+  ketuntasan: 'Tuntas' | 'Belum Tuntas' | '-';
+  submittedAt: string | null;
+  autoSubmit: boolean;
+  perTp: Record<string, number>;
+  perTipe: Partial<Record<QuestionType, number>>;
+  perLevel: Partial<Record<LevelTka, number>>;
+  tpBelumTuntas: string[];
+  rekomendasi: string;
+  duplikat: boolean;
+}
+
+export interface AssessmentReport {
+  info: {
+    id: string;
+    code: string | null;
+    judul: string;
+    mataPelajaranNama: string;
+    kelas: KelasFaseC | null;
+    jenisAsesmen: string;
+    jumlahSoal: number;
+    durasiMenit: number;
+    createdAt: string;
+    namaGuru?: string;
+    namaSekolah?: string;
+    rombel?: string;
+  };
+  kktp: number;
+  peserta: { total: number; selesai: number; mengerjakan: number };
+  statistik: {
+    rata: number;
+    tertinggi: number;
+    terendah: number;
+    median: number;
+    persenTuntas: number;
+  } | null;
+  siswa: StudentReportRow[];
+  butir: ItemAnalysis[];
+  tp: TpAnalysis[];
+  level: { level: LevelTka; rataPersen: number; jumlahSoal: number }[];
+  rekomendasiKelas: string[];
 }

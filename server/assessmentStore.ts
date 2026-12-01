@@ -19,11 +19,13 @@ import type {
   TypeScoreSummary,
 } from '../src/types/assessment.ts';
 
-interface StoredAssessment extends TeacherAssessmentRecord {
+export interface StoredAssessment extends TeacherAssessmentRecord {
   teacherToken: string;
+  /** Kode guru singkat untuk membuka kembali hasil dari perangkat lain. */
+  teacherKey?: string;
 }
 
-interface StoredStudentSession {
+export interface StoredStudentSession {
   sessionId: string;
   sessionToken: string;
   assessmentId: string;
@@ -47,6 +49,70 @@ const VALID_STATEMENT_IDS: StatementId[] = ['P1', 'P2', 'P3'];
 const assessmentsById = new Map<string, StoredAssessment>();
 const assessmentIdByCode = new Map<string, string>();
 const studentSessionsById = new Map<string, StoredStudentSession>();
+
+/* ------------------------------------------------------------------ */
+/* Kait penyimpanan permanen (Supabase) — opsional.                    */
+/* Store tetap bekerja di memori; setiap perubahan diteruskan ke       */
+/* handler bila sudah dipasang lewat setPersistenceHandlers().         */
+/* ------------------------------------------------------------------ */
+export interface PersistenceHandlers {
+  saveAssessment: (record: StoredAssessment) => void;
+  saveSession: (session: StoredStudentSession, immediate?: boolean) => void;
+}
+
+let persistence: PersistenceHandlers | null = null;
+
+export function setPersistenceHandlers(handlers: PersistenceHandlers | null): void {
+  persistence = handlers;
+}
+
+function persistAssessment(record: StoredAssessment): void {
+  try {
+    persistence?.saveAssessment(record);
+  } catch (err) {
+    console.error('[persist] gagal menyimpan asesmen', err);
+  }
+}
+
+function persistSession(session: StoredStudentSession, immediate = false): void {
+  try {
+    persistence?.saveSession(session, immediate);
+  } catch (err) {
+    console.error('[persist] gagal menyimpan sesi', err);
+  }
+}
+
+/** Memuat ulang data dari penyimpanan permanen saat server dinyalakan. */
+export function hydrateStore(
+  assessments: StoredAssessment[],
+  sessions: StoredStudentSession[]
+): void {
+  for (const a of assessments) {
+    if (!a || !a.id) continue;
+    assessmentsById.set(a.id, a);
+    if (a.code) assessmentIdByCode.set(a.code, a.id);
+  }
+  for (const s of sessions) {
+    if (!s || !s.sessionId) continue;
+    studentSessionsById.set(s.sessionId, s);
+  }
+}
+
+export function getStoredSessionsForAssessment(
+  assessmentId: string
+): StoredStudentSession[] {
+  return Array.from(studentSessionsById.values()).filter(
+    (s) => s.assessmentId === assessmentId
+  );
+}
+
+function copyMedia<T extends object>(target: T, q: TeacherQuestion): T {
+  const t = target as T & Partial<TeacherQuestion>;
+  if (q.levelTka) t.levelTka = q.levelTka;
+  if (q.stimulusTabel) t.stimulusTabel = q.stimulusTabel;
+  if (q.stimulusGambar) t.stimulusGambar = q.stimulusGambar;
+  return target;
+}
 
 function safeTokenEqual(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf8');
@@ -102,6 +168,7 @@ export function toPublicStudentQuestion(
     stimulus: question.stimulus,
     pertanyaan: question.pertanyaan,
   };
+  copyMedia(base, question);
 
   if (question.type === 'PG' || question.type === 'MCMA') {
     base.opsi = (question.opsi ?? []).map((o) => ({
@@ -152,10 +219,66 @@ export function createTeacherAssessment(
     teacherToken,
   };
   assessmentsById.set(id, stored);
+  persistAssessment(stored);
   return {
     assessment: sanitizeTeacherAssessment(stored),
     teacherToken,
   };
+}
+
+function generateTeacherKey(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let key = '';
+  for (let i = 0; i < 8; i += 1) {
+    key += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return key;
+}
+
+/**
+ * Asesmen dari bank soal: soal sudah ditelaah sehingga langsung disetujui
+ * dan diterbitkan (kode murid langsung tersedia). Guru menerima kode guru
+ * untuk membuka hasil/analisis kembali dari perangkat mana pun.
+ */
+export function createPublishedBankAssessment(
+  draft: AssessmentDraft,
+  questions: TeacherQuestion[]
+): { assessment: TeacherAssessmentRecord; teacherToken: string; teacherKey: string } {
+  const id = `asm_${crypto.randomBytes(8).toString('hex')}`;
+  const teacherToken = generateSecureToken();
+  const teacherKey = generateTeacherKey();
+  const code = generateAssessmentCode();
+  const now = new Date().toISOString();
+  const stored: StoredAssessment = {
+    id,
+    code,
+    status: 'published',
+    createdAt: now,
+    publishedAt: now,
+    providerName: 'Bank Soal Asesmen Cerdas',
+    draft,
+    questions: questions.map((q) => ({ ...q, approved: true })),
+    teacherToken,
+    teacherKey,
+  };
+  assessmentsById.set(id, stored);
+  assessmentIdByCode.set(code, id);
+  persistAssessment(stored);
+  return { assessment: sanitizeTeacherAssessment(stored), teacherToken, teacherKey };
+}
+
+/** Membuka asesmen dengan kode asesmen + kode guru (tanpa akun). */
+export function openAssessmentWithTeacherKey(
+  code: string,
+  teacherKey: string
+): { assessment: TeacherAssessmentRecord; teacherToken: string } | null {
+  const normalizedCode = code.trim().toUpperCase();
+  const id = assessmentIdByCode.get(normalizedCode);
+  if (!id) return null;
+  const found = assessmentsById.get(id);
+  if (!found || !found.teacherKey) return null;
+  if (!safeTokenEqual(teacherKey.trim().toUpperCase(), found.teacherKey)) return null;
+  return { assessment: sanitizeTeacherAssessment(found), teacherToken: found.teacherToken };
 }
 
 export function getAuthorizedTeacherAssessment(
@@ -255,6 +378,7 @@ export function updateTeacherQuestion(
   }
 
   assessment.questions[idx] = updated;
+  persistAssessment(assessment);
   return sanitizeTeacherAssessment(assessment);
 }
 
@@ -282,6 +406,7 @@ export function updateTeacherAssessmentSettings(
     }));
   }
 
+  persistAssessment(assessment);
   return sanitizeTeacherAssessment(assessment);
 }
 
@@ -309,6 +434,7 @@ export function publishTeacherAssessment(
 
   assessment.status = 'published';
   assessment.publishedAt = new Date().toISOString();
+  persistAssessment(assessment);
 
   return { assessment: sanitizeTeacherAssessment(assessment) };
 }
@@ -446,6 +572,7 @@ export function startStudentSession(params: {
   };
 
   studentSessionsById.set(sessionId, storedSession);
+  persistSession(storedSession, true);
 
   return {
     session: buildActiveStudentSessionView(storedSession, assessment),
@@ -548,6 +675,7 @@ export function autosaveStudentAnswers(
 
   const savedAt = new Date().toISOString();
   found.session.lastSavedAt = savedAt;
+  persistSession(found.session);
   return { savedAt };
 }
 
@@ -712,7 +840,7 @@ export function gradeAndSubmitStudentSession(
     existingTp.skorMaksimal += skorMaksimal;
     tpTotals.set(tpKey, existingTp);
 
-    rincianSoal.push({
+    rincianSoal.push(copyMedia({
       questionId: q.id,
       nomorUrut: idx + 1,
       type: q.type,
@@ -733,7 +861,7 @@ export function gradeAndSubmitStudentSession(
       skorMaksimal,
       statusJawaban,
       keteranganPenilaian,
-    });
+    } as GradedQuestionResult, q));
   });
 
   const ringkasanTipe: TypeScoreSummary[] = (
@@ -795,6 +923,7 @@ export function gradeAndSubmitStudentSession(
   found.session.status = 'submitted';
   found.session.submittedAt = submittedAt;
   found.session.result = result;
+  persistSession(found.session, true);
 
   return { result };
 }

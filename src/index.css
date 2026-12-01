@@ -48,3 +48,28 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Cetak daftar nilai & analisis: kertas A4 lanskap, tanpa navigasi */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+  html, body {
+    background: #ffffff !important;
+  }
+  table {
+    page-break-inside: auto;
+  }
+  tr, .break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  thead {
+    display: table-header-group;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
