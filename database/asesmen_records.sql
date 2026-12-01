@@ -16,3 +16,8 @@ create index if not exists asesmen_records_assessment_idx
 -- Data berisi kunci jawaban dan nilai murid, jadi tabel dikunci (RLS aktif tanpa policy).
 -- Hanya server (memakai SUPABASE_SERVICE_ROLE_KEY) yang bisa membaca/menulis.
 alter table public.asesmen_records enable row level security;
+
+-- Hak akses tabel: hanya server (service_role / secret key) yang boleh membaca & menulis.
+-- Diperlukan pada proyek Supabase baru yang tidak otomatis memberi akses tabel ke Data API.
+grant select, insert, update, delete on table public.asesmen_records to service_role;
+revoke all on table public.asesmen_records from anon, authenticated;
